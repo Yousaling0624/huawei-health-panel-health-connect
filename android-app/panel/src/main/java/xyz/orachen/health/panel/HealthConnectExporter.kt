@@ -48,6 +48,7 @@ import java.time.ZoneId
 import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
 import kotlin.math.roundToLong
+import kotlin.reflect.KClass
 
 /**
  * Writes the locally unpacked Huawei Health data (panel.sqlite) into Android Health Connect.
@@ -478,11 +479,81 @@ internal object HealthConnectExporter {
         now: Instant,
     ) {
         if (!writer.has(stepsPermission)) return
-        val hourlyDates = hourly.filter { it.value >= 1.0 && it.ts < now.toEpochMilli() }
-            .map { HealthConnectMapping.dateOf(it.ts, zone) }
-            .toSet()
-        for (point in hourly) {
-            if (point.value < 1.0 || point.ts >= now.toEpochMilli()) continue
+        val nowMs = now.toEpochMilli()
+        val dailyByDate = daily.associateBy { it.date }
+        val pointsByDate = hourly
+            .filter { it.value >= 1.0 && it.ts < nowMs }
+            .groupBy { HealthConnectMapping.dateOf(it.ts, zone) }
+        val handledDates = mutableSetOf<String>()
+
+        for ((date, points) in pointsByDate.toSortedMap()) {
+            val row = dailyByDate[date]
+            val dailySteps = row?.steps
+            if (dailySteps == null || dailySteps <= 0L) {
+                writeHourlySteps(
+                    writer,
+                    points,
+                    points.map { it.value.roundToLong().coerceAtLeast(1L) },
+                    zone,
+                    now,
+                    0L,
+                )
+                writer.scheduleDelete(
+                    StepsRecord::class,
+                    listOf(HealthConnectMapping.recordId("steps-d", date)),
+                )
+            } else {
+                val hourlySum = points.sumOf { it.value }
+                val ratio = if (hourlySum > 0.0) dailySteps.toDouble() / hourlySum else Double.POSITIVE_INFINITY
+                if (ratio in 0.25..4.0) {
+                    // The daily summary is authoritative; scale hourly values so their sum matches it.
+                    writeHourlySteps(
+                        writer,
+                        points,
+                        HealthConnectMapping.scaleSteps(points.map { it.value }, dailySteps),
+                        zone,
+                        now,
+                        row.updated,
+                    )
+                    writer.scheduleDelete(
+                        StepsRecord::class,
+                        listOf(HealthConnectMapping.recordId("steps-d", date)),
+                    )
+                } else {
+                    writeDailySteps(writer, row, zone, now)
+                    writer.scheduleDelete(
+                        StepsRecord::class,
+                        points.map { HealthConnectMapping.recordId("steps-h", it.ts) },
+                    )
+                }
+            }
+            handledDates += date
+        }
+
+        for (row in daily) {
+            if (row.date in handledDates) continue
+            writeDailySteps(writer, row, zone, now)
+        }
+    }
+
+    private suspend fun writeHourlySteps(
+        writer: RecordWriter,
+        points: List<VitalRow>,
+        counts: List<Long>,
+        zone: ZoneId,
+        now: Instant,
+        dailyUpdated: Long,
+    ) {
+        for ((index, point) in points.withIndex()) {
+            val count = counts.getOrElse(index) { 0L }
+            if (count <= 0L) {
+                // Scaling may round an hour down to zero; drop any record written for it earlier.
+                writer.scheduleDelete(
+                    StepsRecord::class,
+                    listOf(HealthConnectMapping.recordId("steps-h", point.ts)),
+                )
+                continue
+            }
             val start = Instant.ofEpochMilli(point.ts)
             val end = minOf(start.plusSeconds(3600), now)
             if (end <= start) continue
@@ -493,28 +564,36 @@ internal object HealthConnectExporter {
                     startZoneOffset = offset(zone, start),
                     endTime = end,
                     endZoneOffset = offset(zone, end),
-                    count = point.value.roundToLong().coerceAtLeast(1L),
-                    metadata = autoMetadata(HealthConnectMapping.recordId("steps-h", point.ts), point.updated),
+                    count = count,
+                    metadata = autoMetadata(
+                        HealthConnectMapping.recordId("steps-h", point.ts),
+                        hourlyVersion(point, dailyUpdated),
+                    ),
                 ),
             )
         }
-        for (row in daily) {
-            if (row.date in hourlyDates) continue
-            val steps = row.steps ?: continue
-            if (steps <= 0L) continue
-            val (start, end) = dailyInterval(row.date, zone, now) ?: continue
-            writer.add(
-                "steps",
-                StepsRecord(
-                    startTime = start,
-                    startZoneOffset = offset(zone, start),
-                    endTime = end,
-                    endZoneOffset = offset(zone, end),
-                    count = steps,
-                    metadata = autoMetadata(HealthConnectMapping.recordId("steps-d", row.date), row.updated),
-                ),
-            )
-        }
+    }
+
+    private suspend fun writeDailySteps(
+        writer: RecordWriter,
+        row: DailyRow,
+        zone: ZoneId,
+        now: Instant,
+    ) {
+        val steps = row.steps ?: return
+        if (steps <= 0L) return
+        val (start, end) = dailyInterval(row.date, zone, now) ?: return
+        writer.add(
+            "steps",
+            StepsRecord(
+                startTime = start,
+                startZoneOffset = offset(zone, start),
+                endTime = end,
+                endZoneOffset = offset(zone, end),
+                count = steps,
+                metadata = autoMetadata(HealthConnectMapping.recordId("steps-d", row.date), row.updated),
+            ),
+        )
     }
 
     private suspend fun writeActiveCalories(
@@ -525,11 +604,67 @@ internal object HealthConnectExporter {
         now: Instant,
     ) {
         if (!writer.has(activeCaloriesPermission)) return
-        val hourlyDates = hourly.filter { it.value > 0.0 && it.ts < now.toEpochMilli() }
-            .map { HealthConnectMapping.dateOf(it.ts, zone) }
-            .toSet()
-        for (point in hourly) {
-            if (point.value <= 0.0 || point.ts >= now.toEpochMilli()) continue
+        val nowMs = now.toEpochMilli()
+        val dailyByDate = daily.associateBy { it.date }
+        val pointsByDate = hourly
+            .filter { it.value > 0.0 && it.ts < nowMs }
+            .groupBy { HealthConnectMapping.dateOf(it.ts, zone) }
+        val handledDates = mutableSetOf<String>()
+
+        for ((date, points) in pointsByDate.toSortedMap()) {
+            val row = dailyByDate[date]
+            val dailyKcal = row?.caloriesKcal
+            if (dailyKcal == null || dailyKcal <= 0.0) {
+                writeHourlyCalories(writer, points, points.map { it.value }, zone, now, 0L)
+                writer.scheduleDelete(
+                    ActiveCaloriesBurnedRecord::class,
+                    listOf(HealthConnectMapping.recordId("cal-d", date)),
+                )
+            } else {
+                val hourlySum = points.sumOf { it.value }
+                val ratio = if (hourlySum > 0.0) dailyKcal / hourlySum else Double.POSITIVE_INFINITY
+                if (ratio in 0.25..4.0) {
+                    // The daily summary is authoritative; scale hourly values so their sum matches it.
+                    writeHourlyCalories(
+                        writer,
+                        points,
+                        HealthConnectMapping.scaleCalories(points.map { it.value }, dailyKcal),
+                        zone,
+                        now,
+                        row.updated,
+                    )
+                    writer.scheduleDelete(
+                        ActiveCaloriesBurnedRecord::class,
+                        listOf(HealthConnectMapping.recordId("cal-d", date)),
+                    )
+                } else {
+                    writeDailyCalories(writer, row, zone, now)
+                    writer.scheduleDelete(
+                        ActiveCaloriesBurnedRecord::class,
+                        points.map { HealthConnectMapping.recordId("cal-h", it.ts) },
+                    )
+                }
+            }
+            handledDates += date
+        }
+
+        for (row in daily) {
+            if (row.date in handledDates) continue
+            writeDailyCalories(writer, row, zone, now)
+        }
+    }
+
+    private suspend fun writeHourlyCalories(
+        writer: RecordWriter,
+        points: List<VitalRow>,
+        values: List<Double>,
+        zone: ZoneId,
+        now: Instant,
+        dailyUpdated: Long,
+    ) {
+        for ((index, point) in points.withIndex()) {
+            val kcal = values.getOrElse(index) { 0.0 }
+            if (kcal <= 0.0) continue
             val start = Instant.ofEpochMilli(point.ts)
             val end = minOf(start.plusSeconds(3600), now)
             if (end <= start) continue
@@ -540,29 +675,40 @@ internal object HealthConnectExporter {
                     startZoneOffset = offset(zone, start),
                     endTime = end,
                     endZoneOffset = offset(zone, end),
-                    energy = Energy.kilocalories(point.value),
-                    metadata = autoMetadata(HealthConnectMapping.recordId("cal-h", point.ts), point.updated),
-                ),
-            )
-        }
-        for (row in daily) {
-            if (row.date in hourlyDates) continue
-            val kcal = row.caloriesKcal ?: continue
-            if (kcal <= 0.0) continue
-            val (start, end) = dailyInterval(row.date, zone, now) ?: continue
-            writer.add(
-                "active_calories",
-                ActiveCaloriesBurnedRecord(
-                    startTime = start,
-                    startZoneOffset = offset(zone, start),
-                    endTime = end,
-                    endZoneOffset = offset(zone, end),
                     energy = Energy.kilocalories(kcal),
-                    metadata = autoMetadata(HealthConnectMapping.recordId("cal-d", row.date), row.updated),
+                    metadata = autoMetadata(
+                        HealthConnectMapping.recordId("cal-h", point.ts),
+                        hourlyVersion(point, dailyUpdated),
+                    ),
                 ),
             )
         }
     }
+
+    private suspend fun writeDailyCalories(
+        writer: RecordWriter,
+        row: DailyRow,
+        zone: ZoneId,
+        now: Instant,
+    ) {
+        val kcal = row.caloriesKcal ?: return
+        if (kcal <= 0.0) return
+        val (start, end) = dailyInterval(row.date, zone, now) ?: return
+        writer.add(
+            "active_calories",
+            ActiveCaloriesBurnedRecord(
+                startTime = start,
+                startZoneOffset = offset(zone, start),
+                endTime = end,
+                endZoneOffset = offset(zone, end),
+                energy = Energy.kilocalories(kcal),
+                metadata = autoMetadata(HealthConnectMapping.recordId("cal-d", row.date), row.updated),
+            ),
+        )
+    }
+
+    private fun hourlyVersion(point: VitalRow, dailyUpdated: Long): Long =
+        maxOf(point.updated, dailyUpdated) + 2L
 
     private suspend fun writeDistance(
         writer: RecordWriter,
@@ -1196,6 +1342,7 @@ internal object HealthConnectExporter {
     ) {
         private val buffer = mutableListOf<Pair<String, Record>>()
         private val pending = mutableMapOf<String, Int>()
+        private val deletions = mutableMapOf<KClass<out Record>, MutableSet<String>>()
 
         var skipped = 0
             private set
@@ -1216,31 +1363,53 @@ internal object HealthConnectExporter {
             if (buffer.size >= BATCH_SIZE) flush()
         }
 
+        /** Deletes stale records after the current buffer has been written. */
+        fun scheduleDelete(recordType: KClass<out Record>, ids: Collection<String>) {
+            if (ids.isEmpty()) return
+            deletions.getOrPut(recordType) { mutableSetOf() }.addAll(ids)
+        }
+
         suspend fun flush() {
-            if (buffer.isEmpty()) return
-            val batch = buffer.toList()
-            val batchPending = pending.toMap()
-            buffer.clear()
-            pending.clear()
-            try {
-                client.insertRecords(batch.map { it.second })
-                batchPending.forEach { (label, count) ->
-                    if (label.isNotEmpty()) counts.merge(label, count, Int::plus)
-                }
-            } catch (error: SecurityException) {
-                throw error
-            } catch (_: Exception) {
-                for ((label, record) in batch) {
-                    try {
-                        client.insertRecords(listOf(record))
-                        if (label.isNotEmpty()) counts.merge(label, 1, Int::plus)
-                    } catch (inner: SecurityException) {
-                        throw inner
-                    } catch (inner: Exception) {
-                        skipped++
-                        if (failures.size < 5) {
-                            failures += "${record::class.simpleName}: ${inner.message ?: inner.javaClass.simpleName}"
+            if (buffer.isNotEmpty()) {
+                val batch = buffer.toList()
+                val batchPending = pending.toMap()
+                buffer.clear()
+                pending.clear()
+                try {
+                    client.insertRecords(batch.map { it.second })
+                    batchPending.forEach { (label, count) ->
+                        if (label.isNotEmpty()) counts.merge(label, count, Int::plus)
+                    }
+                } catch (error: SecurityException) {
+                    throw error
+                } catch (_: Exception) {
+                    for ((label, record) in batch) {
+                        try {
+                            client.insertRecords(listOf(record))
+                            if (label.isNotEmpty()) counts.merge(label, 1, Int::plus)
+                        } catch (inner: SecurityException) {
+                            throw inner
+                        } catch (inner: Exception) {
+                            skipped++
+                            if (failures.size < 5) {
+                                failures += "${record::class.simpleName}: ${inner.message ?: inner.javaClass.simpleName}"
+                            }
                         }
+                    }
+                }
+            }
+            applyDeletions()
+        }
+
+        private suspend fun applyDeletions() {
+            if (deletions.isEmpty()) return
+            val pendingDeletes = deletions.mapValues { it.value.toList() }
+            deletions.clear()
+            // Health Connect rejects the whole batch if one ID does not exist, so delete one by one.
+            for ((recordType, ids) in pendingDeletes) {
+                for (id in ids) {
+                    runCatching {
+                        client.deleteRecords(recordType, emptyList(), listOf(id))
                     }
                 }
             }

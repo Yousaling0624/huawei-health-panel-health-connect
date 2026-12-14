@@ -141,4 +141,48 @@ internal object HealthConnectMapping {
         Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate().toString()
 
     fun clamp(value: Double, min: Double, max: Double): Double = value.coerceIn(min, max)
+
+    /** Distributes [total] integer steps across [values], preserving their proportions. */
+    fun scaleSteps(values: List<Double>, total: Long): List<Long> {
+        if (values.isEmpty()) return emptyList()
+        val sum = values.sum()
+        if (sum <= 0.0 || total <= 0L) return values.map { 0L }
+        val exact = values.map { it * total / sum }
+        val counts = exact.map { kotlin.math.floor(it).toLong() }.toMutableList()
+        var remainder = total - counts.sum()
+        if (remainder > 0) {
+            val order = exact.indices.sortedByDescending { exact[it] - counts[it] }
+            var index = 0
+            while (remainder > 0) {
+                counts[order[index % order.size]] += 1
+                remainder -= 1
+                index += 1
+            }
+        } else if (remainder < 0) {
+            val order = exact.indices.sortedByDescending { counts[it] }
+            for (index in order) {
+                if (remainder == 0L) break
+                if (counts[index] > 0L) {
+                    val delta = minOf(counts[index], -remainder)
+                    counts[index] -= delta
+                    remainder += delta
+                }
+            }
+        }
+        return counts
+    }
+
+    /** Scales calorie values so their sum equals [total] (the authoritative daily total). */
+    fun scaleCalories(values: List<Double>, total: Double): List<Double> {
+        if (values.isEmpty()) return emptyList()
+        val sum = values.sum()
+        if (sum <= 0.0 || total <= 0.0) return values
+        val scaled = values.map { it * total / sum }.toMutableList()
+        val residual = total - scaled.sum()
+        if (scaled.isNotEmpty() && residual != 0.0) {
+            val largest = scaled.indices.maxBy { scaled[it] }
+            scaled[largest] += residual
+        }
+        return scaled
+    }
 }

@@ -111,9 +111,9 @@ PYTHONPATH=android-app/panel/src/main/python python3 -m unittest discover -s and
 
 | Health Connect 记录 | 数据来源 |
 | --- | --- |
-| `StepsRecord` | 小时级 `steps_hourly`；当天无小时数据时使用每日 `steps` |
+| `StepsRecord` | 小时级 `steps_hourly`（按每日 `steps` 缩放）；当天无小时数据时使用每日 `steps` |
 | `DistanceRecord` | 每日 `distance_m` |
-| `ActiveCaloriesBurnedRecord` | 小时级 `calories_hourly`；否则每日 `calories_kcal` |
+| `ActiveCaloriesBurnedRecord` | 小时级 `calories_hourly`（按每日 `calories_kcal` 缩放）；否则每日 `calories_kcal` |
 | `BasalMetabolicRateRecord` | 体脂秤 `bmr_kcal`（称重时刻）；否则每日 `basal_metabolism_kcal`（本地中午） |
 | `HeartRateRecord` | `vitals_points.heart_rate` 点，按小时聚合为样本序列 |
 | `RestingHeartRateRecord` | `resting_hr` 点；回退每日 `hr_rest` |
@@ -127,6 +127,13 @@ PYTHONPATH=android-app/panel/src/main/python python3 -m unittest discover -s and
 | `WeightRecord` / `BodyFatRecord` / `BodyWaterMassRecord` / `LeanBodyMassRecord` / `BoneMassRecord` / `HeightRecord` | `body_composition` |
 
 映射遵循“不重复计数”原则：同一日期优先使用小时级数据，缺失时才回退到每日汇总；训练记录不重复写入步数、距离与活动能量；基础代谢优先取体脂秤测量值，避免与每日基础代谢同时写入。所有记录使用稳定的 `clientRecordId`（`huawei-<kind>-<key>`）和基于 `updated_at_ms` 的版本号，重复写入会幂等更新而不是产生重复记录。
+
+**每日汇总优先（v1.2.1）**：小时级 `steps_hourly` / `calories_hourly` 的合计可能与 `daily_summary` 的权威日总量不一致（例如面板显示 935 kcal，而小时级合计仅 680 kcal）。写入时以每日汇总为准，按比例缩放小时值使其合计精确等于日总量；缩放比例超出 `0.25..4.0` 时视为数据异常，改为写入单条每日记录并删除当天的小时级记录。同一日期不会同时保留每日记录与小时级记录，切换粒度时会自动清理旧粒度的 `clientRecordId`，因此 Health Connect 的合计与面板显示保持一致。
+
+### v1.2.1 修复
+
+- 修复 Health Connect 中小时级步数/活动能量合计与面板每日总量不一致的问题：现在以每日汇总为准缩放小时记录，并在粒度切换时清理旧记录。
+- 新增 `HealthConnectMapping.scaleSteps` / `scaleCalories` 单元测试，覆盖精确求和、比例保持与异常输入。
 
 ### 增量与失败处理
 

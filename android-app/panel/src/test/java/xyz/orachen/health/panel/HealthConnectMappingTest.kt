@@ -228,6 +228,61 @@ class HealthConnectMappingTest {
     }
 
     @Test
+    fun scaleStepsSumsExactlyToDailyTotal() {
+        val hourly = listOf(100.0, 250.0, 0.0, 333.0, 47.0)
+        val scaled = HealthConnectMapping.scaleSteps(hourly, 935L)
+
+        assertEquals(935L, scaled.sum())
+        assertEquals(5, scaled.size)
+        assertEquals(0L, scaled[2])
+        // 100/730 of 935 ≈ 128, 250/730 ≈ 320, 333/730 ≈ 427, 47/730 ≈ 60
+        assertEquals(128L, scaled[0])
+        assertEquals(320L, scaled[1])
+        assertEquals(427L, scaled[3])
+        assertEquals(60L, scaled[4])
+    }
+
+    @Test
+    fun scaleStepsPreservesProportionsAndHandlesRemainder() {
+        val scaled = HealthConnectMapping.scaleSteps(listOf(1.0, 1.0, 1.0), 10L)
+
+        assertEquals(10L, scaled.sum())
+        assertEquals(listOf(4L, 3L, 3L), scaled)
+    }
+
+    @Test
+    fun scaleStepsHandlesDegenerateInputs() {
+        assertTrue(HealthConnectMapping.scaleSteps(emptyList(), 100L).isEmpty())
+        assertEquals(listOf(0L, 0L), HealthConnectMapping.scaleSteps(listOf(5.0, 5.0), 0L))
+        assertEquals(listOf(0L, 0L), HealthConnectMapping.scaleSteps(listOf(0.0, 0.0), 100L))
+    }
+
+    @Test
+    fun scaleCaloriesSumsExactlyToDailyTotal() {
+        val hourly = listOf(120.0, 80.0, 0.0, 300.0, 180.0)
+        val scaled = HealthConnectMapping.scaleCalories(hourly, 935.0)
+
+        assertEquals(935.0, scaled.sum(), 1e-9)
+        assertEquals(0.0, scaled[2], 1e-9)
+        // Proportions are preserved: 120/680 of 935 ≈ 165
+        assertEquals(165.0, scaled[0], 0.5)
+        assertEquals(412.5, scaled[3], 0.5)
+    }
+
+    @Test
+    fun scaleCaloriesHandlesDegenerateInputs() {
+        assertTrue(HealthConnectMapping.scaleCalories(emptyList(), 100.0).isEmpty())
+        assertEquals(
+            listOf(5.0, 5.0),
+            HealthConnectMapping.scaleCalories(listOf(5.0, 5.0), 0.0),
+        )
+        assertEquals(
+            listOf(0.0, 0.0),
+            HealthConnectMapping.scaleCalories(listOf(0.0, 0.0), 100.0),
+        )
+    }
+
+    @Test
     fun recordIdsAreStableAndKindSpecific() {
         assertEquals(
             HealthConnectMapping.recordId("steps", 42),
