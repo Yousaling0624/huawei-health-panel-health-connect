@@ -77,6 +77,15 @@ internal object HealthConnectMapping {
         return result
     }
 
+    /**
+     * Health Connect requires an exercise route's locations to fall inside the parent
+     * session's `[startTime, endTime)` range: the start is inclusive, the end is exclusive.
+     * A point at the exact end timestamp makes [ExerciseSessionRecord]'s constructor throw
+     * "route can not be out of parent time range."
+     */
+    fun routePointInSession(timeMs: Long, startMs: Long, endMs: Long): Boolean =
+        timeMs >= startMs && timeMs < endMs
+
     /** Keeps at most [maxPoints] route points, always including the first and last. */
     fun downsampleRoute(points: List<RoutePoint>, maxPoints: Int = 4000): List<RoutePoint> {
         if (maxPoints <= 0) return emptyList()

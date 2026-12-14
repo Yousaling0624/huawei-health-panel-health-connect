@@ -1107,7 +1107,9 @@ internal object HealthConnectExporter {
                 val end = minOf(Instant.ofEpochMilli(row.endMs), now)
                 if (end <= start) continue
                 val route = decodeRoute(row.trackGz ?: continue, row.startMs, end.toEpochMilli()) ?: continue
-                writer.addUpdate(
+                // Constructing a session with a route validates the route's timestamps. Never let
+                // one bad route abort the export; the base session without the route is kept.
+                val session = runCatching {
                     ExerciseSessionRecord(
                         startTime = start,
                         startZoneOffset = offset(zone, start),
@@ -1120,8 +1122,9 @@ internal object HealthConnectExporter {
                         exerciseType = HealthConnectMapping.exerciseTypeForSport(row.sportId),
                         title = row.sportName.ifBlank { "运动" },
                         exerciseRoute = route,
-                    ),
-                )
+                    )
+                }.getOrNull() ?: continue
+                writer.addUpdate(session)
             }
         }
         return vo2Dates
@@ -1306,7 +1309,9 @@ internal object HealthConnectExporter {
             val timeMs = item.optLong(0, 0L)
             val latitude = item.optDouble(1, Double.NaN)
             val longitude = item.optDouble(2, Double.NaN)
-            if (timeMs !in startMs..endMs) continue
+            // The parent session's end is exclusive; a point at exactly endMs would make
+            // ExerciseSessionRecord's constructor reject the whole route.
+            if (!HealthConnectMapping.routePointInSession(timeMs, startMs, endMs)) continue
             if (!latitude.isFinite() || latitude !in -90.0..90.0) continue
             if (!longitude.isFinite() || longitude !in -180.0..180.0) continue
             val altitude = if (item.length() > 3 && !item.isNull(3)) {

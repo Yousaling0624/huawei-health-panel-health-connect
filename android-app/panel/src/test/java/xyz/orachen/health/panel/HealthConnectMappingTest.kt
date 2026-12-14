@@ -3,6 +3,7 @@ package xyz.orachen.health.panel
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -129,6 +130,19 @@ class HealthConnectMappingTest {
                 1000,
             ).isEmpty(),
         )
+    }
+
+    @Test
+    fun routePointInSessionUsesExclusiveEnd() {
+        val start = 1_000L
+        val end = 2_000L
+
+        // The start is inclusive, the end is exclusive (Health Connect's [start, end) rule).
+        assertTrue(HealthConnectMapping.routePointInSession(start, start, end))
+        assertTrue(HealthConnectMapping.routePointInSession(end - 1, start, end))
+        assertFalse(HealthConnectMapping.routePointInSession(end, start, end))
+        assertFalse(HealthConnectMapping.routePointInSession(end + 1, start, end))
+        assertFalse(HealthConnectMapping.routePointInSession(start - 1, start, end))
     }
 
     @Test
