@@ -479,6 +479,9 @@ internal object PanelSyncManager {
         }
 
         finalState?.let { updateState(it) }
+        if (finalState?.syncResult in setOf("updated", "partial")) {
+            HealthConnectExporter.onSyncCompleted(context.applicationContext)
+        }
     }
 
     private fun publishProgress(message: String, explicitShort: String? = null) {

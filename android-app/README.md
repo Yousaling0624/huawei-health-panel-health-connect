@@ -95,3 +95,52 @@ PYTHONPATH=android-app/panel/src/main/python python3 -m unittest discover -s and
 - 应用名称与自适应图标升级为 **`Health Panel`**，同步 `PanelMcpService` 通知与 `PanelMcpProtocol` 服务端版本号（`1.0.2`）。
 - 卡片展开/收起容器变换改用 Web Animations API 合成器动画，优化 React 玻璃图层与 CSS 样式范围以提升过渡帧率。
 - 心电图详情页新增拖动隐藏游标、单击显示采样竖线交互，并内置本地轻量单导联心电节律分类识别算法卡片。
+
+## 1.2 · Health Connect 数据写入
+
+`v1.2.0`（`versionCode = 64`）在「更多」页新增 **Health Connect 数据写入** 卡片。应用直接以只读方式读取规范化后的 `panel.sqlite`，由 Kotlin `HealthConnectExporter` 在后台线程写入系统 Health Connect，不经过网络。
+
+### 使用方式
+
+1. 在「更多 → Health Connect 数据写入」点击 **授权权限**，按需授予写权限（支持部分授权）。
+2. 点击 **立即写入** 增量写入，或 **写入全部历史** 从最早数据开始写入。
+3. 可开启 **同步后自动写入**；华为运动健康同步或手动导入成功后自动执行增量写入（默认关闭）。
+4. Android 14 及以上使用系统内置 Health Connect；Android 12/13 需先安装 [Health Connect](https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata) 应用。未安装时卡片会提示并通过 **打开 Health Connect** 跳转。
+
+### 数据映射
+
+| Health Connect 记录 | 数据来源 |
+| --- | --- |
+| `StepsRecord` | 小时级 `steps_hourly`；当天无小时数据时使用每日 `steps` |
+| `DistanceRecord` | 每日 `distance_m` |
+| `ActiveCaloriesBurnedRecord` | 小时级 `calories_hourly`；否则每日 `calories_kcal` |
+| `BasalMetabolicRateRecord` | 体脂秤 `bmr_kcal`（称重时刻）；否则每日 `basal_metabolism_kcal`（本地中午） |
+| `HeartRateRecord` | `vitals_points.heart_rate` 点，按小时聚合为样本序列 |
+| `RestingHeartRateRecord` | `resting_hr` 点；回退每日 `hr_rest` |
+| `HeartRateVariabilityRmssdRecord` | `hrv_rmssd` 点；回退每日 `hrv_avg` |
+| `OxygenSaturationRecord` | `spo2` 点；回退每日 `spo2_avg` |
+| `RespiratoryRateRecord` | 每日 `sleep_avg_breath_rate` |
+| `BodyTemperatureRecord` | `body_temperature` 点（测量位置：手腕） |
+| `SleepSessionRecord` | `sleep_sessions` 与 `stages_json`（light / deep / rem / awake / nap） |
+| `ExerciseSessionRecord` | `workouts`；运动类型映射到 HC 类型，GPS 轨迹降采样至最多 4000 点 |
+| `ElevationGainedRecord` / `Vo2MaxRecord` | 训练 `elevation_gain_m` / `running_dynamics_json.vo2max`；每日 `vo2max` 作为回退 |
+| `WeightRecord` / `BodyFatRecord` / `BodyWaterMassRecord` / `LeanBodyMassRecord` / `BoneMassRecord` / `HeightRecord` | `body_composition` |
+
+映射遵循“不重复计数”原则：同一日期优先使用小时级数据，缺失时才回退到每日汇总；训练记录不重复写入步数、距离与活动能量；基础代谢优先取体脂秤测量值，避免与每日基础代谢同时写入。所有记录使用稳定的 `clientRecordId`（`huawei-<kind>-<key>`）和基于 `updated_at_ms` 的版本号，重复写入会幂等更新而不是产生重复记录。
+
+### 增量与失败处理
+
+- 增量写入使用 SharedPreferences 中的水位线，并回看最近 3 天以覆盖迟到的修正数据；数据按 31 天分块、每批最多 500 条写入。
+- 批量写入失败时逐条重试，单条记录失败会计入 `skipped` 并继续，不会中断整次写入；权限被撤销时会给出明确错误提示。
+- 只要本次有成功写入的记录，水位线仍会推进；被 Health Connect 永久拒绝的旧记录不会自动重试，可在排查后使用 **写入全部历史** 重新写入。
+- 训练轨迹写入采用两阶段更新：先写入不含轨迹的训练记录，再以 `clientRecordVersion + 1` 更新带轨迹的版本；轨迹解析或写入失败不会影响训练主体记录。
+
+### 暂不写入的数据
+
+心电图、压力、情绪、睡眠呼吸暂停、皮肤温度等没有对应的 Health Connect 记录类型或暂无可靠映射，暂不写入。Health Connect 中的记录仅保留在本机，应用不会上传任何健康数据。
+
+运行 Health Connect 映射单元测试：
+
+```sh
+ANDROID_HOME=/path/to/android-sdk ./gradlew :panel:testDebugUnitTest
+```

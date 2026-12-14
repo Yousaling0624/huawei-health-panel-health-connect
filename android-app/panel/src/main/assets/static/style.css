@@ -4631,6 +4631,10 @@ html { overscroll-behavior-y: contain; }
   margin-top: 12px;
 }
 
+#hc-status-msg.is-error {
+  color: var(--apple-red);
+}
+
 .local-action-full {
   width: 100%;
   min-height: 48px;

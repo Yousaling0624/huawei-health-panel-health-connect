@@ -1398,6 +1398,155 @@
   });
 
   // -----------------------------------------------------------------------
+  // Health Connect Export
+  // -----------------------------------------------------------------------
+
+  let healthConnectState = {
+    available: false,
+    availability: 0,
+    status_label: "",
+    busy: false,
+    message: null,
+    error: false,
+    auto_export: false,
+    permission_granted: 0,
+    permission_total: 0,
+    last_export_ms: 0,
+    watermark_ms: 0,
+    last_result: null,
+    event_seq: 0,
+  };
+  let lastHealthConnectEventSeq = -1;
+  let lastHealthConnectToastKey = "";
+
+  function healthConnectNativeAvailable() {
+    return Boolean(window.__panelNative && typeof window.__panelNative.healthConnectState === "function");
+  }
+
+  function formatHealthConnectTime(ms) {
+    if (!ms) return "";
+    try {
+      return new Date(Number(ms)).toLocaleString("zh-CN", { hour12: false });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function renderHealthConnectUI() {
+    document.querySelectorAll("#hc-auto-segmented .seg-btn").forEach((b) => {
+      const want = healthConnectState.auto_export ? "1" : "0";
+      b.classList.toggle("active", b.dataset.hcAutoVal === want);
+      b.disabled = Boolean(healthConnectState.busy);
+    });
+    const msg = $("hc-status-msg");
+    if (msg) {
+      let text;
+      if (!healthConnectNativeAvailable()) {
+        text = "当前环境不支持 Health Connect";
+      } else if (!healthConnectState.available) {
+        text = healthConnectState.status_label || "未检测到 Health Connect";
+      } else if (healthConnectState.busy) {
+        text = healthConnectState.message || "正在写入 Health Connect…";
+      } else if (healthConnectState.error) {
+        text = healthConnectState.message || "写入失败";
+      } else if (healthConnectState.message) {
+        text = healthConnectState.message;
+      } else {
+        const result = healthConnectState.last_result;
+        if (result && Number(result.total || 0) > 0) {
+          const when = formatHealthConnectTime(healthConnectState.last_export_ms);
+          text = `已写入 ${fmtNum(result.total)} 条记录${when ? ` · ${when}` : ""}`;
+        } else {
+          text = "尚未写入，授权后可手动或自动写入";
+        }
+      }
+      msg.textContent = text;
+      msg.classList.toggle("is-error", Boolean(healthConnectState.error));
+    }
+    const perm = $("hc-permission-status");
+    if (perm) {
+      const granted = Number(healthConnectState.permission_granted || 0);
+      const total = Number(healthConnectState.permission_total || 0);
+      if (!healthConnectState.available) {
+        perm.textContent = "不可用";
+      } else if (total > 0 && granted >= total) {
+        perm.textContent = "权限已授权";
+      } else if (granted > 0) {
+        perm.textContent = `权限 ${granted}/${total}`;
+      } else {
+        perm.textContent = "待授权";
+      }
+    }
+    const busy = Boolean(healthConnectState.busy);
+    const nativeReady = healthConnectNativeAvailable();
+    const nowBtn = $("hc-export-now-btn");
+    if (nowBtn) {
+      nowBtn.disabled = busy || !healthConnectState.available;
+      nowBtn.textContent = busy ? "写入中…" : "立即写入";
+    }
+    const allBtn = $("hc-export-all-btn");
+    if (allBtn) allBtn.disabled = busy || !healthConnectState.available;
+    const permBtn = $("hc-permissions-btn");
+    if (permBtn) permBtn.disabled = busy || !nativeReady;
+    const openBtn = $("hc-open-btn");
+    if (openBtn) openBtn.disabled = !nativeReady;
+  }
+
+  function refreshHealthConnectState() {
+    if (!healthConnectNativeAvailable()) {
+      renderHealthConnectUI();
+      return;
+    }
+    try {
+      const st = JSON.parse(window.__panelNative.healthConnectState() || "null");
+      if (st && typeof st === "object") {
+        healthConnectState = { ...healthConnectState, ...st };
+      }
+    } catch (_) {}
+    renderHealthConnectUI();
+  }
+
+  window.__onHealthConnectStatus = function (st) {
+    if (!st || typeof st !== "object") return;
+    healthConnectState = { ...healthConnectState, ...st };
+    const eventSeq = Number(healthConnectState.event_seq || 0);
+    if (!healthConnectState.busy && healthConnectState.message) {
+      const toastKey = `${eventSeq}|${Boolean(healthConnectState.error)}|${healthConnectState.message}`;
+      if (eventSeq !== lastHealthConnectEventSeq && toastKey !== lastHealthConnectToastKey) {
+        lastHealthConnectEventSeq = eventSeq;
+        lastHealthConnectToastKey = toastKey;
+        showToast(healthConnectState.message);
+      }
+    }
+    renderHealthConnectUI();
+  };
+
+  $("hc-export-now-btn")?.addEventListener("click", () => {
+    if (healthConnectNativeAvailable()) window.__panelNative.healthConnectAction("export");
+  });
+  $("hc-export-all-btn")?.addEventListener("click", () => {
+    if (healthConnectNativeAvailable()) window.__panelNative.healthConnectAction("export-all");
+  });
+  $("hc-permissions-btn")?.addEventListener("click", () => {
+    if (healthConnectNativeAvailable()) window.__panelNative.healthConnectAction("permissions");
+  });
+  $("hc-open-btn")?.addEventListener("click", () => {
+    if (healthConnectNativeAvailable()) window.__panelNative.healthConnectAction("open");
+  });
+  document.querySelectorAll("#hc-auto-segmented .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!healthConnectNativeAvailable()) return;
+      const enabled = btn.dataset.hcAutoVal === "1";
+      try {
+        window.__panelNative.setHealthConnectAuto(enabled);
+      } catch (_) {}
+      healthConnectState = { ...healthConnectState, auto_export: enabled };
+      renderHealthConnectUI();
+    });
+  });
+  refreshHealthConnectState();
+
+  // -----------------------------------------------------------------------
   // 4-Tab Navigation + Detail View Stack
   // -----------------------------------------------------------------------
 

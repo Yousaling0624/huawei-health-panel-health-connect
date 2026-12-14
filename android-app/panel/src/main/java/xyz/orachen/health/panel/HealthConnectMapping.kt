@@ -1,0 +1,144 @@
+package xyz.orachen.health.panel
+
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
+import org.json.JSONArray
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+internal data class RoutePoint(
+    val timeMs: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val altitudeM: Double?,
+)
+
+internal data class SleepStageSpan(
+    val startMs: Long,
+    val endMs: Long,
+    val type: Int,
+)
+
+/** Pure, JVM-testable helpers used by [HealthConnectExporter]. */
+internal object HealthConnectMapping {
+    fun exerciseTypeForSport(sportId: Int): Int = when (sportId) {
+        140 -> ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
+        210 -> ExerciseSessionRecord.EXERCISE_TYPE_ROCK_CLIMBING
+        257 -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+        258 -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        259 -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING
+        260 -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY
+        262 -> ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL
+        264 -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL
+        265 -> ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL
+        266 -> ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER
+        273 -> ExerciseSessionRecord.EXERCISE_TYPE_HIKING
+        274 -> ExerciseSessionRecord.EXERCISE_TYPE_HIKING
+        280 -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+        281 -> ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE
+        283 -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+        10001 -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING
+        else -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+    }
+
+    fun sleepStageType(stage: String): Int = when (stage.lowercase()) {
+        "light" -> SleepSessionRecord.STAGE_TYPE_LIGHT
+        "deep" -> SleepSessionRecord.STAGE_TYPE_DEEP
+        "rem" -> SleepSessionRecord.STAGE_TYPE_REM
+        "awake" -> SleepSessionRecord.STAGE_TYPE_AWAKE
+        "nap" -> SleepSessionRecord.STAGE_TYPE_SLEEPING
+        else -> SleepSessionRecord.STAGE_TYPE_UNKNOWN
+    }
+
+    /** Parses the panel's stages_json and clamps every stage into the session interval. */
+    fun parseSleepStages(json: String?, sessionStartMs: Long, sessionEndMs: Long): List<SleepStageSpan> {
+        if (json.isNullOrBlank() || sessionEndMs <= sessionStartMs) return emptyList()
+        val raw = runCatching {
+            val array = JSONArray(json)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val start = item.optLong("start_ms", 0L)
+                val end = item.optLong("end_ms", 0L)
+                if (end <= start) return@mapNotNull null
+                SleepStageSpan(start, end, sleepStageType(item.optString("stage", "")))
+            }
+        }.getOrDefault(emptyList())
+        if (raw.isEmpty()) return emptyList()
+
+        val result = mutableListOf<SleepStageSpan>()
+        for (span in raw.sortedBy { it.startMs }) {
+            var start = maxOf(span.startMs, sessionStartMs)
+            val end = minOf(span.endMs, sessionEndMs)
+            if (result.isNotEmpty() && start < result.last().endMs) start = result.last().endMs
+            if (end > start) result += SleepStageSpan(start, end, span.type)
+        }
+        return result
+    }
+
+    /** Keeps at most [maxPoints] route points, always including the first and last. */
+    fun downsampleRoute(points: List<RoutePoint>, maxPoints: Int = 4000): List<RoutePoint> {
+        if (maxPoints <= 0) return emptyList()
+        if (points.size <= maxPoints) return points
+        if (maxPoints == 1) return listOf(points.first())
+        val result = ArrayList<RoutePoint>(maxPoints)
+        val step = (points.size - 1).toDouble() / (maxPoints - 1).toDouble()
+        for (index in 0 until maxPoints) {
+            val source = if (index == maxPoints - 1) {
+                points.lastIndex
+            } else {
+                (index * step).toInt().coerceIn(0, points.size - 1)
+            }
+            result += points[source]
+        }
+        return result
+    }
+
+    /** Splits [startMs, endMs) into chunks of at most [chunkDays] local calendar days. */
+    fun chunkBounds(
+        startMs: Long,
+        endMs: Long,
+        zone: ZoneId,
+        chunkDays: Long = 31,
+    ): List<Pair<Long, Long>> {
+        if (endMs <= startMs) return emptyList()
+        val chunks = mutableListOf<Pair<Long, Long>>()
+        var cursor = startMs
+        while (cursor < endMs) {
+            val startDate = Instant.ofEpochMilli(cursor).atZone(zone).toLocalDate()
+            var next = startDate.plusDays(chunkDays).atStartOfDay(zone).toInstant().toEpochMilli()
+            if (next <= cursor) next = cursor + chunkDays * 86_400_000L
+            val chunkEnd = minOf(next, endMs)
+            chunks += cursor to chunkEnd
+            cursor = chunkEnd
+        }
+        return chunks
+    }
+
+    fun recordId(kind: String, key: Any): String = "huawei-$kind-$key"
+
+    fun leanBodyMassKg(weightKg: Double, bodyFatPct: Double?): Double? {
+        if (weightKg <= 0.0 || bodyFatPct == null || bodyFatPct !in 1.0..75.0) return null
+        val lean = weightKg * (1.0 - bodyFatPct / 100.0)
+        return lean.takeIf { it in 5.0..300.0 }
+    }
+
+    fun parseIsoInstant(value: String?): Instant? {
+        if (value.isNullOrBlank()) return null
+        return runCatching { OffsetDateTime.parse(value).toInstant() }
+            .recoverCatching { Instant.parse(value) }
+            .getOrNull()
+    }
+
+    fun dateStart(date: String, zone: ZoneId): Instant? =
+        runCatching { LocalDate.parse(date).atStartOfDay(zone).toInstant() }.getOrNull()
+
+    fun dateEnd(date: String, zone: ZoneId): Instant? =
+        runCatching { LocalDate.parse(date).plusDays(1).atStartOfDay(zone).toInstant() }.getOrNull()
+
+    fun dateOf(epochMs: Long, zone: ZoneId): String =
+        Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate().toString()
+
+    fun clamp(value: Double, min: Double, max: Double): Double = value.coerceIn(min, max)
+}

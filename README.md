@@ -6,7 +6,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <a href="#环境要求"><img src="https://img.shields.io/badge/Android-API%2031%2B%20(arm64--v8a)-3DDC84.svg" alt="Android" /></a>
     <a href="#环境要求"><img src="https://img.shields.io/badge/Root-Required-red.svg" alt="Root Required" /></a>
-    <a href="https://github.com/CCCche/huawei-health-panel/releases/tag/v1.1.1"><img src="https://img.shields.io/badge/Release-v1.1.1-orange.svg" alt="Release v1.1.1" /></a>
+    <a href="https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Release-v1.2.0-orange.svg" alt="Release v1.2.0" /></a>
   </p>
 </div>
 
@@ -31,6 +31,7 @@
   - **训练（Workouts）**：按运动类型/时间检索记录、训练分段（Splits）、心率区间分布、跑姿指标与地图轨迹查看（支持高德 / Esri 瓦片白名单策略）。
   - **科学睡眠与小睡 / 心电图（ECG）**：夜间睡眠分期结构、小睡汇总、ECG 心电记录与波形查看（支持拖动隐藏游标、点按显示读数），以及本地单导联波形节律识别算法（窦性心律/心动过缓/心动过速/心律不齐/疑似房早室早/疑似房颤与信号质量评估）。
   - **深度洞察（Pro Insights）**：急性/慢性训练负荷比（ACWR）、睡眠与生理指标相关性分析、有氧效率趋势等。
+  - **写入系统 Health Connect**：在「更多 → Health Connect 数据写入」授权后，可将步数、距离、活动能量、基础代谢、心率、静息心率、HRV、血氧、呼吸频率、体温、睡眠（含分期）、训练（含 GPS 轨迹与爬升）、体重与体脂等记录写入系统 Health Connect；支持手动全量/增量写入与同步后自动写入，重复写入按稳定 `clientRecordId` 幂等更新。
   - **JSON 导出**：支持将当前本地汇总数据导出查看或备份。
 - **Liquid Glass 视觉与 ColorOS 风格容器变换动效**：
   - 首页卡片点击展开 / 收起采用基于几何测量的容器变换过渡（Container Transform），平滑对齐源卡片与详情浮层。
@@ -56,7 +57,7 @@
 
 ### 3. 配套独立解密工具与工程模块
 - [`decrypt_db.py`](decrypt_db.py)：独立 Python CLI 工具，支持通过 OpenSSL `libcrypto`（`ctypes`）离线解密华为运动健康 `hihealth_003.db`（SQLCipher 4：`PBKDF2-HMAC-SHA512`、`page_size=4096`、`reserve=80`），并可选 `--recover-key` 与 `--verify-all-hmac`。
-- [`android-app/panel`](android-app/panel)：核心主面板 APK（Kotlin + Chaquopy Python 3.12 + WebView + MCP Server），`v1.1.1`（`versionCode = 63`）。
+- [`android-app/panel`](android-app/panel)：核心主面板 APK（Kotlin + Chaquopy Python 3.12 + WebView + MCP Server），`v1.2.0`（`versionCode = 64`）。
 - [`android-app/offline`](android-app/offline)：轻量原生离线壳模块（Jetpack Compose + COUI-Kit + C 原生密钥恢复助推器）。
 - [`android-app/app`](android-app/app)：早期示例容器模块（已脱敏，域名与路径均为示例占位）。
 
@@ -108,7 +109,7 @@
 ## 快速开始
 
 ### 方式一：直接安装 Release APK（推荐）
-1. 下载 [Health Panel v1.1.1 预发行 APK](https://github.com/CCCche/huawei-health-panel/releases/download/v1.1.1/health-panel-v1.1.1-vc63.apk)。
+1. 下载 [Health Panel v1.2.0 APK](https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/download/v1.2.0/health-panel-v1.2.0-vc64.apk)。
 2. 在手机安装后打开 **Health Panel**：
    - 若设备已 Root 且安装有华为运动健康，点击同步即可自动定位/恢复密钥并解密导入 `hihealth_003.db`；
    - 或在「更多」中手动导入本地数据库副本或已解密的全量导出 ZIP。
@@ -206,6 +207,16 @@ cd android-app
 ---
 
 ## 更新日志
+
+### `v1.2.0`（`versionCode = 64`）
+
+- 新增「更多 → Health Connect 数据写入」：将解包并规范化后的华为运动健康数据写入系统 Health Connect。
+- 支持步数、距离、活动能量、基础代谢率、心率、静息心率、HRV、血氧、呼吸频率、腕温、睡眠（含分期）、训练（含 GPS 轨迹、爬升与 VO2 max）、体重、体脂、体水分、去脂体重、骨盐量与身高共 21 类写权限。
+- 支持增量写入（3 天滚动窗口 + 水位线）、全部历史写入，以及华为运动健康同步成功后的可选自动写入。
+- 写入使用稳定 `clientRecordId` 与 `updated_at_ms` 版本号幂等更新；小时级步数/活动能量优先，避免与每日汇总重复计数。
+- 新增 Health Connect 权限说明页（`PermissionsRationaleActivity`）与权限申请/跳转设置入口；Android 12/13 需先安装 Health Connect 应用。
+- 暂不写入心电图、压力、情绪、睡眠呼吸暂停与皮肤温度等 Health Connect 无对应记录类型的数据。
+- 新增 `HealthConnectMapping` 纯 JVM 单元测试，并修复轨迹降采样在部分长度下丢失末点的问题。
 
 ### `v1.1.1`（`versionCode = 63`，预发行）
 

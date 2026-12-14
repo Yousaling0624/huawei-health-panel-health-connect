@@ -121,8 +121,8 @@ android {
         applicationId = "xyz.orachen.health.panel"
         minSdk = 31
         targetSdk = 36
-        versionCode = 63
-        versionName = "1.1.1"
+        versionCode = 64
+        versionName = "1.2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     packaging {
@@ -150,6 +150,8 @@ chaquopy {
 
 dependencies {
     implementation("androidx.activity:activity:1.13.0")
+    implementation("androidx.health.connect:connect-client:1.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20160810")
 }

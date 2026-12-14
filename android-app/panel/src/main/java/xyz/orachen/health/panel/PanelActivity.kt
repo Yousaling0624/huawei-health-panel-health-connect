@@ -40,6 +40,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -118,6 +120,20 @@ class PanelActivity : ComponentActivity() {
         }
     }
 
+    private var pendingHealthConnectFullExport = false
+    private val healthConnectPermissions = registerForActivityResult(
+        PermissionController.createRequestPermissionResultContract(),
+    ) { granted ->
+        val full = pendingHealthConnectFullExport
+        pendingHealthConnectFullExport = false
+        HealthConnectExporter.refresh(applicationContext)
+        if (granted.any { it in HealthConnectExporter.requiredPermissions() }) {
+            HealthConnectExporter.startExport(applicationContext, full)
+        } else {
+            notifyUser("未获得 Health Connect 写入权限")
+        }
+    }
+
     private fun finishPanelExport(uri: Uri?) {
         val selection = pendingPanelExport
         pendingPanelExport = null
@@ -181,11 +197,18 @@ class PanelActivity : ComponentActivity() {
                 if (!isDestroyed && !isFinishing) pushSyncStateToWeb(state)
             }
         }
+        HealthConnectExporter.setListener {
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) pushHealthConnectStateToWeb()
+            }
+        }
+        HealthConnectExporter.refresh(applicationContext)
         PanelSyncManager.onAppStart(applicationContext)
     }
 
     override fun onStop() {
         PanelSyncManager.setListener(applicationContext, null)
+        HealthConnectExporter.setListener(null)
         super.onStop()
     }
 
@@ -239,6 +262,12 @@ class PanelActivity : ComponentActivity() {
         if (!::web.isInitialized) return
         val json = state.toJson()
         web.evaluateJavascript("window.__onLocalSyncStatus && window.__onLocalSyncStatus($json)", null)
+    }
+
+    private fun pushHealthConnectStateToWeb() {
+        if (!::web.isInitialized) return
+        val json = HealthConnectExporter.statusJson(applicationContext)
+        web.evaluateJavascript("window.__onHealthConnectStatus && window.__onHealthConnectStatus($json)", null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -296,6 +325,7 @@ class PanelActivity : ComponentActivity() {
                     super.onPageFinished(view, url)
                     pushSafeInsetsToWeb()
                     pushSyncStateToWeb(PanelSyncManager.currentState(applicationContext))
+                    pushHealthConnectStateToWeb()
                     view.evaluateJavascript(NativeBackBridge.SYNC_STATE_JS, null)
                 }
 
@@ -373,6 +403,25 @@ class PanelActivity : ComponentActivity() {
         @JavascriptInterface
         fun mcpAction(action: String) = runOnUiThread {
             if (!isDestroyed && !isFinishing) performMcpAction(action)
+        }
+
+        @JavascriptInterface
+        fun healthConnectState(): String = HealthConnectExporter.statusJson(applicationContext)
+
+        @JavascriptInterface
+        fun healthConnectAction(action: String) = runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            when (action) {
+                "export" -> requestHealthConnectExport(full = false)
+                "export-all" -> requestHealthConnectExport(full = true)
+                "permissions" -> requestHealthConnectPermissions()
+                "open" -> openHealthConnectSettings()
+            }
+        }
+
+        @JavascriptInterface
+        fun setHealthConnectAuto(enabled: Boolean) {
+            HealthConnectExporter.setAutoExport(applicationContext, enabled)
         }
 
         @JavascriptInterface
@@ -601,6 +650,48 @@ class PanelActivity : ComponentActivity() {
                     notifyUser("密钥已复制")
                 }
             }
+        }
+    }
+
+    private fun requestHealthConnectExport(full: Boolean) {
+        if (HealthConnectExporter.availability(this) != HealthConnectClient.SDK_AVAILABLE) {
+            notifyUser(HealthConnectExporter.statusLabel(this))
+            openHealthConnectSettings()
+            return
+        }
+        pendingHealthConnectFullExport = full
+        HealthConnectExporter.checkPermissions(applicationContext) { granted ->
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (granted.any { it in HealthConnectExporter.requiredPermissions() }) {
+                    pendingHealthConnectFullExport = false
+                    HealthConnectExporter.startExport(applicationContext, full)
+                } else {
+                    healthConnectPermissions.launch(HealthConnectExporter.permissionsToRequest())
+                }
+            }
+        }
+    }
+
+    private fun requestHealthConnectPermissions() {
+        if (HealthConnectExporter.availability(this) != HealthConnectClient.SDK_AVAILABLE) {
+            notifyUser(HealthConnectExporter.statusLabel(this))
+            openHealthConnectSettings()
+            return
+        }
+        pendingHealthConnectFullExport = false
+        healthConnectPermissions.launch(HealthConnectExporter.permissionsToRequest())
+    }
+
+    private fun openHealthConnectSettings() {
+        val intent = HealthConnectExporter.openSettingsIntent(this)
+        runCatching { startActivity(intent) }.onFailure {
+            val store = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.apps.healthdata"),
+            )
+            runCatching { startActivity(store) }
+                .onFailure { notifyUser("未找到 Health Connect 或应用商店") }
         }
     }
 
@@ -919,6 +1010,7 @@ class PanelActivity : ComponentActivity() {
                 inProgress = false
                 result.onSuccess {
                     PanelSyncManager.notifyExternalUpdate(applicationContext, "已导入本地健康数据库")
+                    HealthConnectExporter.onSyncCompleted(applicationContext)
                     if (::backCallback.isInitialized) backCallback.isEnabled = false
                     web.loadUrl(panelHome)
                     notifyUser("已更新离线面板")

@@ -45,7 +45,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/icon.png?v=1">
   <link rel="stylesheet" href="/static/dashboard-glass.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=105">
+  <link rel="stylesheet" href="/static/style.css?v=106">
   <link rel="stylesheet" href="/static/vendor/leaflet.css">
 </head>
 <body>
@@ -446,6 +446,35 @@
             </div>
           </div>
 
+          <div class="card" id="health-connect-card">
+            <div class="card-header">
+              <h2 class="card-title">Health Connect 数据写入</h2>
+            </div>
+            <div class="settings-row">
+              <div>
+                <div class="row-title">同步后自动写入</div>
+                <div class="row-sub">将解包后的华为运动健康数据增量写入系统 Health Connect</div>
+              </div>
+              <div id="hc-auto-segmented" class="segmented-control compact-seg liquid-seg">
+                <button class="seg-btn" data-hc-auto-val="1" type="button">开启</button>
+                <button class="seg-btn active" data-hc-auto-val="0" type="button">关闭</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <div class="row-title">写入状态</div>
+                <div id="hc-status-msg" class="row-sub">尚未写入</div>
+              </div>
+              <span id="hc-permission-status" class="card-note">检查中…</span>
+            </div>
+            <div class="local-sync-actions">
+              <button id="hc-export-now-btn" class="ios-btn-secondary" type="button">立即写入</button>
+              <button id="hc-export-all-btn" class="ios-btn-secondary" type="button">写入全部历史</button>
+              <button id="hc-permissions-btn" class="ios-btn-secondary" type="button">授权权限</button>
+              <button id="hc-open-btn" class="ios-btn-secondary" type="button">打开 Health Connect</button>
+            </div>
+          </div>
+
           <div class="card grouped-card">
             <button id="more-onboarding-btn" class="grouped-row" type="button" style="border-bottom:0;">
               <div class="grouped-row-left">
@@ -634,6 +663,6 @@
   <script src="/static/vendor/leaflet.js"></script>
   <script defer src="/static/dashboard-glass.js?v=15"></script>
   <script src="/static/body-anatomy.js?v=1"></script>
-  <script src="/static/app.js?v=126"></script>
+  <script src="/static/app.js?v=127"></script>
 </body>
 </html>

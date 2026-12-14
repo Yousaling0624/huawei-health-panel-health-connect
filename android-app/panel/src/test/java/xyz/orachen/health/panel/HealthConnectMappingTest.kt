@@ -1,0 +1,245 @@
+package xyz.orachen.health.panel
+
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+
+class HealthConnectMappingTest {
+
+    private fun routePoints(count: Int): List<RoutePoint> = (0 until count).map { index ->
+        RoutePoint(
+            timeMs = index.toLong(),
+            latitude = 30.0 + index * 1e-6,
+            longitude = 120.0 + index * 1e-6,
+            altitudeM = null,
+        )
+    }
+
+    @Test
+    fun exerciseTypeForSportMapsKnownIds() {
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
+            HealthConnectMapping.exerciseTypeForSport(258),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_WALKING,
+            HealthConnectMapping.exerciseTypeForSport(257),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_BIKING,
+            HealthConnectMapping.exerciseTypeForSport(259),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL,
+            HealthConnectMapping.exerciseTypeForSport(262),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_HIKING,
+            HealthConnectMapping.exerciseTypeForSport(273),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_HIKING,
+            HealthConnectMapping.exerciseTypeForSport(274),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING,
+            HealthConnectMapping.exerciseTypeForSport(10001),
+        )
+    }
+
+    @Test
+    fun exerciseTypeForSportFallsBackToOtherWorkout() {
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT,
+            HealthConnectMapping.exerciseTypeForSport(283),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT,
+            HealthConnectMapping.exerciseTypeForSport(-1),
+        )
+        assertEquals(
+            ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT,
+            HealthConnectMapping.exerciseTypeForSport(999_999),
+        )
+    }
+
+    @Test
+    fun sleepStageTypeIsCaseInsensitive() {
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_LIGHT,
+            HealthConnectMapping.sleepStageType("light"),
+        )
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_DEEP,
+            HealthConnectMapping.sleepStageType("DEEP"),
+        )
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_REM,
+            HealthConnectMapping.sleepStageType("Rem"),
+        )
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_AWAKE,
+            HealthConnectMapping.sleepStageType("awake"),
+        )
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_SLEEPING,
+            HealthConnectMapping.sleepStageType("nap"),
+        )
+        assertEquals(
+            SleepSessionRecord.STAGE_TYPE_UNKNOWN,
+            HealthConnectMapping.sleepStageType("unknown"),
+        )
+    }
+
+    @Test
+    fun parseSleepStagesSortsClampsAndRemovesOverlaps() {
+        val json = """
+            [
+              {"start_ms": 2000, "end_ms": 5000, "stage": "light"},
+              {"start_ms": 4000, "end_ms": 8000, "stage": "deep"},
+              {"start_ms": 9000, "end_ms": 20000, "stage": "rem"},
+              {"start_ms": 15000, "end_ms": 15000, "stage": "awake"}
+            ]
+        """.trimIndent()
+
+        val spans = HealthConnectMapping.parseSleepStages(json, 1000, 12000)
+
+        assertEquals(3, spans.size)
+        assertEquals(SleepStageSpan(2000, 5000, SleepSessionRecord.STAGE_TYPE_LIGHT), spans[0])
+        assertEquals(SleepStageSpan(5000, 8000, SleepSessionRecord.STAGE_TYPE_DEEP), spans[1])
+        assertEquals(SleepStageSpan(9000, 12000, SleepSessionRecord.STAGE_TYPE_REM), spans[2])
+    }
+
+    @Test
+    fun parseSleepStagesRejectsInvalidInput() {
+        assertTrue(HealthConnectMapping.parseSleepStages(null, 0, 1000).isEmpty())
+        assertTrue(HealthConnectMapping.parseSleepStages("", 0, 1000).isEmpty())
+        assertTrue(HealthConnectMapping.parseSleepStages("not-json", 0, 1000).isEmpty())
+        assertTrue(HealthConnectMapping.parseSleepStages("[]", 0, 1000).isEmpty())
+        assertTrue(
+            HealthConnectMapping.parseSleepStages(
+                """[{"start_ms": 10, "end_ms": 20, "stage": "light"}]""",
+                1000,
+                1000,
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun downsampleRouteKeepsSmallRoutesUntouched() {
+        val points = routePoints(100)
+        assertEquals(points, HealthConnectMapping.downsampleRoute(points, 4000))
+    }
+
+    @Test
+    fun downsampleRouteAlwaysKeepsFirstAndLastPoint() {
+        val points = routePoints(4002)
+        val sampled = HealthConnectMapping.downsampleRoute(points, 4000)
+
+        assertEquals(4000, sampled.size)
+        assertEquals(points.first(), sampled.first())
+        assertEquals(points.last(), sampled.last())
+    }
+
+    @Test
+    fun downsampleRouteHandlesDegenerateLimits() {
+        val points = routePoints(10)
+        assertTrue(HealthConnectMapping.downsampleRoute(points, 0).isEmpty())
+        assertEquals(
+            listOf(points.first()),
+            HealthConnectMapping.downsampleRoute(points, 1),
+        )
+    }
+
+    @Test
+    fun chunkBoundsCoversRangeContiguously() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val start = Instant.parse("2024-01-15T03:00:00Z").toEpochMilli()
+        val end = Instant.parse("2024-04-20T03:00:00Z").toEpochMilli()
+
+        val chunks = HealthConnectMapping.chunkBounds(start, end, zone)
+
+        assertTrue(chunks.size >= 4)
+        assertEquals(start, chunks.first().first)
+        assertEquals(end, chunks.last().second)
+        for ((chunkStart, chunkEnd) in chunks) {
+            assertTrue(chunkEnd > chunkStart)
+            assertTrue(chunkEnd - chunkStart <= 31L * 86_400_000L)
+        }
+        for (index in 1 until chunks.size) {
+            assertEquals(chunks[index - 1].second, chunks[index].first)
+        }
+    }
+
+    @Test
+    fun chunkBoundsReturnsEmptyForInvalidRange() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        assertTrue(HealthConnectMapping.chunkBounds(1000, 1000, zone).isEmpty())
+        assertTrue(HealthConnectMapping.chunkBounds(2000, 1000, zone).isEmpty())
+    }
+
+    @Test
+    fun leanBodyMassComputesFromBodyFat() {
+        assertEquals(
+            56.0,
+            HealthConnectMapping.leanBodyMassKg(70.0, 20.0)!!,
+            1e-9,
+        )
+    }
+
+    @Test
+    fun leanBodyMassRejectsImplausibleValues() {
+        assertNull(HealthConnectMapping.leanBodyMassKg(70.0, null))
+        assertNull(HealthConnectMapping.leanBodyMassKg(0.0, 20.0))
+        assertNull(HealthConnectMapping.leanBodyMassKg(70.0, 0.0))
+        assertNull(HealthConnectMapping.leanBodyMassKg(70.0, 80.0))
+        assertNull(HealthConnectMapping.leanBodyMassKg(400.0, 1.0))
+    }
+
+    @Test
+    fun parseIsoInstantAcceptsOffsetsAndZulu() {
+        val expected = Instant.parse("2024-05-01T00:00:00Z")
+        assertEquals(expected, HealthConnectMapping.parseIsoInstant("2024-05-01T08:00:00+08:00"))
+        assertEquals(expected, HealthConnectMapping.parseIsoInstant("2024-05-01T00:00:00Z"))
+        assertNull(HealthConnectMapping.parseIsoInstant(null))
+        assertNull(HealthConnectMapping.parseIsoInstant(""))
+        assertNull(HealthConnectMapping.parseIsoInstant("2024-05-01"))
+    }
+
+    @Test
+    fun localDateHelpersRespectZone() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val localMidnight = Instant.parse("2024-04-30T16:00:00Z")
+
+        assertEquals(localMidnight, HealthConnectMapping.dateStart("2024-05-01", zone))
+        assertEquals(
+            Instant.parse("2024-05-01T16:00:00Z"),
+            HealthConnectMapping.dateEnd("2024-05-01", zone),
+        )
+        assertEquals("2024-05-01", HealthConnectMapping.dateOf(localMidnight.toEpochMilli(), zone))
+        assertNull(HealthConnectMapping.dateStart("not-a-date", zone))
+        assertNull(HealthConnectMapping.dateEnd("not-a-date", zone))
+    }
+
+    @Test
+    fun recordIdsAreStableAndKindSpecific() {
+        assertEquals(
+            HealthConnectMapping.recordId("steps", 42),
+            HealthConnectMapping.recordId("steps", 42),
+        )
+        assertNotEquals(
+            HealthConnectMapping.recordId("steps", 42),
+            HealthConnectMapping.recordId("steps", 43),
+        )
+        assertNotEquals(
+            HealthConnectMapping.recordId("steps", 42),
+            HealthConnectMapping.recordId("sleep", 42),
+        )
+    }
+}
