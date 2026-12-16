@@ -86,6 +86,40 @@ internal object HealthConnectMapping {
     fun routePointInSession(timeMs: Long, startMs: Long, endMs: Long): Boolean =
         timeMs >= startMs && timeMs < endMs
 
+    /**
+     * Parses Huawei's decompressed track JSON into route points that are valid for the
+     * parent workout's `[startMs, endMs)` interval.
+     */
+    fun parseRoutePoints(
+        json: String,
+        startMs: Long,
+        endMs: Long,
+        maxPoints: Int = 4000,
+    ): List<RoutePoint> {
+        if (endMs <= startMs || maxPoints <= 0) return emptyList()
+        val array = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+        val points = ArrayList<RoutePoint>(minOf(array.length(), maxPoints))
+        for (index in 0 until array.length()) {
+            val item = array.optJSONArray(index) ?: continue
+            if (item.length() < 3) continue
+            val timeMs = item.optLong(0, 0L)
+            val latitude = item.optDouble(1, Double.NaN)
+            val longitude = item.optDouble(2, Double.NaN)
+            if (!routePointInSession(timeMs, startMs, endMs)) continue
+            if (!latitude.isFinite() || latitude !in -90.0..90.0) continue
+            if (!longitude.isFinite() || longitude !in -180.0..180.0) continue
+            val altitude = if (item.length() > 3 && !item.isNull(3)) {
+                item.optDouble(3, Double.NaN).takeIf { it.isFinite() && it in -500.0..10_000.0 }
+            } else {
+                null
+            }
+            points += RoutePoint(timeMs, latitude, longitude, altitude)
+        }
+        if (points.isEmpty()) return emptyList()
+        points.sortBy { it.timeMs }
+        return downsampleRoute(points, maxPoints)
+    }
+
     /** Keeps at most [maxPoints] route points, always including the first and last. */
     fun downsampleRoute(points: List<RoutePoint>, maxPoints: Int = 4000): List<RoutePoint> {
         if (maxPoints <= 0) return emptyList()

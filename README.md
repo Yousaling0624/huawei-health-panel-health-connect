@@ -6,7 +6,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <a href="#环境要求"><img src="https://img.shields.io/badge/Android-API%2031%2B%20(arm64--v8a)-3DDC84.svg" alt="Android" /></a>
     <a href="#环境要求"><img src="https://img.shields.io/badge/Root-Required-red.svg" alt="Root Required" /></a>
-    <a href="https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/tag/v1.2.1"><img src="https://img.shields.io/badge/Release-v1.2.1-orange.svg" alt="Release v1.2.1" /></a>
+    <a href="https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/tag/v1.2.2"><img src="https://img.shields.io/badge/Release-v1.2.2-orange.svg" alt="Release v1.2.2" /></a>
   </p>
 </div>
 
@@ -57,7 +57,7 @@
 
 ### 3. 配套独立解密工具与工程模块
 - [`decrypt_db.py`](decrypt_db.py)：独立 Python CLI 工具，支持通过 OpenSSL `libcrypto`（`ctypes`）离线解密华为运动健康 `hihealth_003.db`（SQLCipher 4：`PBKDF2-HMAC-SHA512`、`page_size=4096`、`reserve=80`），并可选 `--recover-key` 与 `--verify-all-hmac`。
-- [`android-app/panel`](android-app/panel)：核心主面板 APK（Kotlin + Chaquopy Python 3.12 + WebView + MCP Server），`v1.2.1`（`versionCode = 65`）。
+- [`android-app/panel`](android-app/panel)：核心主面板 APK（Kotlin + Chaquopy Python 3.12 + WebView + MCP Server），`v1.2.2`（`versionCode = 66`）。
 - [`android-app/offline`](android-app/offline)：轻量原生离线壳模块（Jetpack Compose + COUI-Kit + C 原生密钥恢复助推器）。
 - [`android-app/app`](android-app/app)：早期示例容器模块（已脱敏，域名与路径均为示例占位）。
 
@@ -109,7 +109,7 @@
 ## 快速开始
 
 ### 方式一：直接安装 Release APK（推荐）
-1. 下载 [Health Panel v1.2.1 APK](https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/download/v1.2.1/health-panel-v1.2.1-vc65.apk)。
+1. 下载 [Health Panel v1.2.2 APK](https://github.com/Yousaling0624/huawei-health-panel-health-connect/releases/download/v1.2.2/health-panel-v1.2.2-vc66.apk)。
 2. 在手机安装后打开 **Health Panel**：
    - 若设备已 Root 且安装有华为运动健康，点击同步即可自动定位/恢复密钥并解密导入 `hihealth_003.db`；
    - 或在「更多」中手动导入本地数据库副本或已解密的全量导出 ZIP。
@@ -207,6 +207,12 @@ cd android-app
 ---
 
 ## 更新日志
+
+### `v1.2.2`（`versionCode = 66`）
+
+- 修复写入 Health Connect 时因训练 GPS 轨迹末点恰好等于训练结束时间而触发 `route can not be out of parent time range.`、导致整次写入失败的问题。
+- 轨迹点现在按父训练记录的 `[startTime, endTime)` 时间范围过滤，并跳过超出范围或坐标非法的点；单条训练轨迹异常不再中断其他健康数据写入。
+- 新增训练轨迹 JSON 边界解析与非法坐标过滤回归测试。
 
 ### `v1.2.1`（`versionCode = 65`）
 

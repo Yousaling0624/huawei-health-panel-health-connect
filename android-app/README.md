@@ -130,6 +130,14 @@ PYTHONPATH=android-app/panel/src/main/python python3 -m unittest discover -s and
 
 **每日汇总优先（v1.2.1）**：小时级 `steps_hourly` / `calories_hourly` 的合计可能与 `daily_summary` 的权威日总量不一致（例如面板显示 935 kcal，而小时级合计仅 680 kcal）。写入时以每日汇总为准，按比例缩放小时值使其合计精确等于日总量；缩放比例超出 `0.25..4.0` 时视为数据异常，改为写入单条每日记录并删除当天的小时级记录。同一日期不会同时保留每日记录与小时级记录，切换粒度时会自动清理旧粒度的 `clientRecordId`，因此 Health Connect 的合计与面板显示保持一致。
 
+**轨迹时间边界（v1.2.2）**：Health Connect 要求运动轨迹点严格落在父训练记录的 `[startTime, endTime)` 内，结束时间不包含在内。华为轨迹中恰好与训练结束时间相同的末点此前会触发 `route can not be out of parent time range.` 并中断整次写入；现在会在解析阶段过滤越界点和非法坐标，单条轨迹异常也不会影响训练主体记录与其他健康数据。
+
+### v1.2.2 修复
+
+- 修复写入 Health Connect 时因训练 GPS 轨迹末点恰好等于训练结束时间而触发 `route can not be out of parent time range.`、导致整次写入失败的问题。
+- 新增 `HealthConnectMapping.parseRoutePoints` 回归测试，覆盖结束时间排他边界、乱序轨迹点、非法坐标与损坏 JSON。
+- 单条轨迹构造或写入失败时保留不含 GPS 轨迹的训练记录，不再中断其他健康数据写入。
+
 ### v1.2.1 修复
 
 - 修复 Health Connect 中小时级步数/活动能量合计与面板每日总量不一致的问题：现在以每日汇总为准缩放小时记录，并在粒度切换时清理旧记录。

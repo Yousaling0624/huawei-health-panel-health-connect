@@ -39,7 +39,6 @@ import androidx.health.connect.client.units.Percentage
 import androidx.health.connect.client.units.Power
 import androidx.health.connect.client.units.Temperature
 import kotlinx.coroutines.runBlocking
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -1301,29 +1300,8 @@ internal object HealthConnectExporter {
                 output.toString(Charsets.UTF_8.name())
             }
         }.getOrNull() ?: return null
-        val array = runCatching { JSONArray(json) }.getOrNull() ?: return null
-        val points = ArrayList<RoutePoint>(minOf(array.length(), MAX_ROUTE_POINTS))
-        for (index in 0 until array.length()) {
-            val item = array.optJSONArray(index) ?: continue
-            if (item.length() < 3) continue
-            val timeMs = item.optLong(0, 0L)
-            val latitude = item.optDouble(1, Double.NaN)
-            val longitude = item.optDouble(2, Double.NaN)
-            // The parent session's end is exclusive; a point at exactly endMs would make
-            // ExerciseSessionRecord's constructor reject the whole route.
-            if (!HealthConnectMapping.routePointInSession(timeMs, startMs, endMs)) continue
-            if (!latitude.isFinite() || latitude !in -90.0..90.0) continue
-            if (!longitude.isFinite() || longitude !in -180.0..180.0) continue
-            val altitude = if (item.length() > 3 && !item.isNull(3)) {
-                item.optDouble(3, Double.NaN).takeIf { it.isFinite() && it in -500.0..10_000.0 }
-            } else {
-                null
-            }
-            points += RoutePoint(timeMs, latitude, longitude, altitude)
-        }
-        if (points.isEmpty()) return null
-        points.sortBy { it.timeMs }
-        val sampled = HealthConnectMapping.downsampleRoute(points, MAX_ROUTE_POINTS)
+        val sampled = HealthConnectMapping.parseRoutePoints(json, startMs, endMs, MAX_ROUTE_POINTS)
+        if (sampled.isEmpty()) return null
         val locations = sampled.mapNotNull { point ->
             runCatching {
                 ExerciseRoute.Location(

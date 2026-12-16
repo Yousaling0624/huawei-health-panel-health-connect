@@ -146,6 +146,46 @@ class HealthConnectMappingTest {
     }
 
     @Test
+    fun parseRoutePointsDropsPointsOutsideExclusiveSessionRange() {
+        val json = """
+            [
+              [1500, 30.000003, 120.000003],
+              [1000, 30.000001, 120.000001, 10.5],
+              [2000, 30.000002, 120.000002],
+              [999, 30.0, 120.0],
+              [1999, 30.000004, 120.000004],
+              [2100, 30.000005, 120.000005]
+            ]
+        """.trimIndent()
+
+        val points = HealthConnectMapping.parseRoutePoints(json, 1_000L, 2_000L)
+
+        assertEquals(listOf(1_000L, 1_500L, 1_999L), points.map { it.timeMs })
+        assertEquals(10.5, points.first().altitudeM!!, 0.0)
+    }
+
+    @Test
+    fun parseRoutePointsRejectsInvalidCoordinatesAndMalformedJson() {
+        val json = """
+            [
+              [1000, 95.0, 120.0],
+              [1100, 30.0, 200.0],
+              [1200, 30.0, 120.0, 500.0],
+              [1300, 30.0, 120.0, 99999.0]
+            ]
+        """.trimIndent()
+
+        val points = HealthConnectMapping.parseRoutePoints(json, 1_000L, 2_000L)
+
+        assertEquals(listOf(1_200L, 1_300L), points.map { it.timeMs })
+        assertEquals(500.0, points[0].altitudeM!!, 0.0)
+        assertNull(points[1].altitudeM)
+        assertTrue(HealthConnectMapping.parseRoutePoints("not-json", 1_000L, 2_000L).isEmpty())
+        assertTrue(HealthConnectMapping.parseRoutePoints("[]", 1_000L, 2_000L).isEmpty())
+        assertTrue(HealthConnectMapping.parseRoutePoints(json, 2_000L, 1_000L).isEmpty())
+    }
+
+    @Test
     fun downsampleRouteKeepsSmallRoutesUntouched() {
         val points = routePoints(100)
         assertEquals(points, HealthConnectMapping.downsampleRoute(points, 4000))
